@@ -120,11 +120,13 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         for key, value in (
             ("password", "admin-secret-" + "p"*48),
             ("agentpass", "agent-secret-" + "p"*48),
-            ("token", "installer-placeholder-" + "t"*48),
         ):
             f = self.secrets / key
             f.write_text(value)
             f.chmod(0o600)
+        self.credentials = self.secrets / "credentials"
+        self.credentials.mkdir(mode=0o700)
+        self.token = self.credentials / "token"
         self.backend = FakeV3()
         transport = httpx.MockTransport(self.backend.handle)
         original = httpx.Client
@@ -139,6 +141,7 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         self.addCleanup(self.mock_base.stop)
         self.mock_env = patch.dict(os.environ, {
             "SILVERBULLET_BOOTSTRAP_SECRETS_DIR": str(self.secrets),
+            "SILVERBULLET_AGENT_TOKEN_FILE": str(self.token),
         })
         self.mock_env.start()
         self.addCleanup(self.mock_env.stop)
@@ -154,7 +157,7 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         self.assertEqual({"prefix": "/knowledge"}, space["binding"])
         self.assertEqual({"role": "write", "runtimeApi": False},
                          space["members"]["switchboard-agent"])
-        self.assertEqual("sbt_" + "a"*64, (self.secrets / "token").read_text().strip())
+        self.assertEqual("sbt_" + "a"*64, self.token.read_text().strip())
         bootstrap.run()
         self.assertEqual(1, self.backend.setup_count)
         self.assertEqual(1, self.backend.mint_count)
@@ -164,7 +167,7 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         bootstrap.run()
         root_id, reports_id = list(self.backend.spaces)
         original_root = json.loads(json.dumps(self.backend.spaces[root_id]))
-        original_token = (self.secrets / "token").read_text()
+        original_token = self.token.read_text()
         del self.backend.spaces[reports_id]  # simulate previous single-space release
         self.backend.spaces[root_id]["binding"] = {"prefix": ""}
         self.backend.reports_creates = 0
@@ -177,7 +180,7 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         self.assertEqual({"role": "write", "runtimeApi": False},
                          reports["members"]["switchboard-agent"])
         self.assertEqual(original_root, self.backend.spaces[root_id])
-        self.assertEqual(original_token, (self.secrets / "token").read_text())
+        self.assertEqual(original_token, self.token.read_text())
         bootstrap.run()
         self.assertEqual(1, self.backend.reports_creates)
         self.assertEqual(before + 1, self.backend.space_patches)
@@ -217,6 +220,13 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         # session is available and returns 401 to unauthenticated clients.
         bootstrap.run()
         self.assertEqual(1, self.backend.setup_count)
+        self.assertEqual(1, self.backend.mint_count)
+
+    def test_missing_issued_token_fails_closed(self):
+        bootstrap.run()
+        self.token.unlink()
+        with self.assertRaisesRegex(KnowledgeError, "cannot be recovered"):
+            bootstrap.run()
         self.assertEqual(1, self.backend.mint_count)
 
     def test_invalid_existing_api_token_fails_closed(self):

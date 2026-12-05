@@ -45,9 +45,26 @@ class V3ComposeContractTests(unittest.TestCase):
         app = self.services["silverbulletapp"]
         destinations = {mount["target"] for mount in app["volumes"]}
         self.assertEqual({"/data", "/knowledge", "/reports"}, destinations)
-        self.assertEqual({"server", "space", "reports"}, set(self.manifest["state_dirs"].split(",")))
-        self.assertEqual({"token", "password", "agentpass", "mcptoken"},
+        self.assertEqual({"server", "space", "reports", "credentials"}, set(self.manifest["state_dirs"].split(",")))
+        self.assertEqual({"password", "agentpass", "mcptoken"},
                          set(self.manifest["secret_files"].split(",")))
+
+    def test_managed_secrets_are_direct_readonly_mounts(self):
+        bootstrap = self.services["silverbulletbootstrap"]
+        adapter = self.services["silverbulletadapter"]
+        for service in self.services.values():
+            for mount in service["volumes"]:
+                source = mount["source"].split("}/", 1)[1]
+                self.assertNotEqual(source, "secrets")
+                if source.startswith("secrets/"):
+                    self.assertTrue(mount["read_only"])
+                    self.assertIn(source.split("/")[1], self.manifest["secret_files"].split(","))
+        boot_mounts = {m["target"]: m for m in bootstrap["volumes"]}
+        adapter_mounts = {m["target"]: m for m in adapter["volumes"]}
+        self.assertEqual(set(boot_mounts), {"/run/addon-secrets/password", "/run/addon-secrets/agentpass", "/credentials"})
+        self.assertFalse(boot_mounts["/credentials"].get("read_only", False))
+        self.assertTrue(adapter_mounts["/credentials"]["read_only"])
+        self.assertNotIn("/credentials", {m["target"] for m in self.services["silverbulletapp"]["volumes"]})
 
     def test_bootstrap_must_finish_before_adapter_can_start(self):
         depend = self.services["silverbulletadapter"]["depends_on"]

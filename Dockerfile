@@ -4,5 +4,6 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY silverbullet_mcp /app/silverbullet_mcp
+RUN chmod -R a+rX /app
 EXPOSE 8773
 CMD ["python", "-m", "silverbullet_mcp.server"]

@@ -235,9 +235,9 @@ def _token_probe(token: str) -> bool:
 
 
 def _configure_token(http: httpx.Client, token_path: Path) -> None:
-    current = _secret(token_path.parent, token_path.name)
-    if current.startswith("sbt_"):
-        if _token_probe(current):
+    if token_path.exists() or token_path.is_symlink():
+        current = _secret(token_path.parent, token_path.name)
+        if re.fullmatch(r"sbt_[0-9a-f]{64}", current) and _token_probe(current):
             return
         raise KnowledgeError("Existing SilverBullet agent API token failed authorization; refusing silent rotation.")
 
@@ -248,8 +248,8 @@ def _configure_token(http: httpx.Client, token_path: Path) -> None:
                    {"name": TOKEN_NAME}).get("token")
     if not isinstance(minted, str) or not re.fullmatch(r"sbt_[0-9a-f]{64}", minted):
         raise KnowledgeError("Server did not return a valid SilverBullet API token.")
-    # Token existed as a private installer placeholder. Replace atomically
-    # before the adapter starts (depends_on service_completed_successfully).
+    # The upstream-issued token belongs to add-on state, not installer
+    # secrets. Persist atomically before the adapter starts.
     tmp = token_path.with_name(token_path.name + ".new")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
@@ -258,6 +258,11 @@ def _configure_token(http: httpx.Client, token_path: Path) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, token_path)
+        dir_fd = os.open(token_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -320,7 +325,9 @@ def run() -> None:
         raise KnowledgeError("Private bootstrap secrets directory is missing.")
     adminpass = _secret(directory, "password")
     agentpass = _secret(directory, "agentpass")
-    _secret(directory, "token")  # installer-owned placeholder or server-minted token
+    token_path = Path(os.environ.get("SILVERBULLET_AGENT_TOKEN_FILE", "/credentials/token"))
+    if not token_path.parent.is_dir() or token_path.parent.is_symlink():
+        raise KnowledgeError("Private agent credential directory is missing.")
     with httpx.Client(base_url=BASE, timeout=5, follow_redirects=False,
                       trust_env=False) as http:
         _phase("wait-for-server")
@@ -341,7 +348,7 @@ def run() -> None:
         _phase("configure-reports-space")
         _configure_reports(http)
         _phase("issue-and-verify-api-token")
-        _configure_token(http, directory / "token")
+        _configure_token(http, token_path)
         _phase("configure-semantic-search")
         _configure_semantic_search(http)
         _phase("complete")
