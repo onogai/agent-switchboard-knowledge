@@ -424,10 +424,11 @@ def run() -> dict:
         )
         secret_dir = state / "secrets"
         secret_dir.mkdir(mode=0o700)
-        token = secrets.token_urlsafe(48)
+        credentials = state / "credentials"
+        credentials.mkdir(mode=0o700)
         password = secrets.token_urlsafe(48)
         mcp_token = secrets.token_urlsafe(48)
-        for filename, value in (("token", token), ("password", password),
+        for filename, value in (("password", password),
                                 ("agentpass", secrets.token_urlsafe(48)),
                                 ("mcptoken", mcp_token)):
             secret_file = secret_dir / filename
@@ -455,6 +456,7 @@ def run() -> dict:
                 "services": ["silverbulletapp", "silverbulletbootstrap", "silverbulletadapter"],
                 "service": "silverbulletadapter",
                 "instance": project, "addon_id": "silverbullet", "network": network,
+                "secret_files": ["password", "agentpass", "mcptoken"],
             })
             phase = "pull pinned SilverBullet 3 slim image"
             print("E2E: " + phase, flush=True)
@@ -504,12 +506,12 @@ def run() -> dict:
             if not mcp:
                 raise AcceptanceError("MCP adapter was not created")
             _inspect(mcp, network, state, readonly_targets=frozenset({
-                "/knowledge", "/reports", "/run/secrets/silverbullet-token",
+                "/knowledge", "/reports", "/credentials",
                 "/run/secrets/silverbullet-mcp-token",
             }))
             if not (server / "users.json").is_file() or not (server / "spaces.json").is_file():
                 raise AcceptanceError("Dashboard was not initialized")
-            if not (secret_dir / "token").read_text().strip().startswith("sbt_"):
+            if not (credentials / "token").read_text().strip().startswith("sbt_"):
                 raise AcceptanceError("Server-issued API token was not persisted")
             users = json.loads((server / "users.json").read_text())
             if users.get("admin", {}).get("admin") is not True or \
@@ -525,7 +527,7 @@ def run() -> dict:
             report_entries = [v for v in entries.values() if isinstance(v, dict) and v.get("name") == "Reports"]
             if len(report_entries) != 1 or report_entries[0].get("semanticSearch") is not False:
                 raise AcceptanceError("Reports space was not initialized with semantic search disabled")
-            before_token = (secret_dir / "token").read_bytes()
+            before_token = (credentials / "token").read_bytes()
             before_entries = entries
             phase = "wait for MCP initialize/tools/list"
             for attempt in range(50):
@@ -566,7 +568,7 @@ def run() -> dict:
             phase = "verify MCP remains available after installer-style startup"
             _probe(mcp)
             after = json.loads((server / "spaces.json").read_text())
-            if after.get("spaces", after) != before_entries or (secret_dir / "token").read_bytes() != before_token:
+            if after.get("spaces", after) != before_entries or (credentials / "token").read_bytes() != before_token:
                 raise AcceptanceError("Repeated bootstrap changed existing space configuration or token")
             if not (reports / "News" / "Acceptance.md").is_file():
                 raise AcceptanceError("Reports document did not persist across bootstrap")

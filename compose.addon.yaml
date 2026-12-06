@@ -39,11 +39,20 @@ services:
       HOME: /tmp
       KNOWLEDGE_BASE_URL: "http://addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletapp:3000"
       SILVERBULLET_BOOTSTRAP_SECRETS_DIR: /run/addon-secrets
+      SILVERBULLET_AGENT_TOKEN_FILE: /credentials/token
       KNOWLEDGE_SEMANTIC_MODEL: "${KNOWLEDGE_SEMANTIC_MODEL:-granite-embedding-97m-multilingual-r2}"
     volumes:
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets"
-        target: /run/addon-secrets
+        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/password"
+        target: /run/addon-secrets/password
+        read_only: true
+      - type: bind
+        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/agentpass"
+        target: /run/addon-secrets/agentpass
+        read_only: true
+      - type: bind
+        source: "${SWITCHBOARD_ADDON_STATE:?}/credentials"
+        target: /credentials
     networks:
       addons:
         aliases: ["addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletbootstrap"]
@@ -67,7 +76,7 @@ services:
       KNOWLEDGE_SPACE_DIR: /knowledge
       REPORTS_SPACE_DIR: /reports
       SILVERBULLET_MCP_WRITE_ENABLED: "true"
-      KNOWLEDGE_TOKEN_FILE: /run/secrets/silverbullet-token
+      KNOWLEDGE_TOKEN_FILE: /credentials/token
       KNOWLEDGE_BASE_URL: "http://addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletapp:3000"
     volumes:
       - type: bind
@@ -79,8 +88,8 @@ services:
         target: /reports
         read_only: true
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/token"
-        target: /run/secrets/silverbullet-token
+        source: "${SWITCHBOARD_ADDON_STATE:?}/credentials"
+        target: /credentials
         read_only: true
       - type: bind
         source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/mcptoken"

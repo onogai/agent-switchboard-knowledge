@@ -12,7 +12,7 @@ Three private Compose services, with no published host ports:
 - **silverbulletbootstrap:** idempotently provisions SilverBullet 3 and its search model using the authenticated admin API, then exits.
 - **silverbulletadapter:** FastMCP server with a dedicated bearer token, a non-admin SilverBullet API token, and read-only local Markdown visibility for browsing.
 
-The installer owns persistent state at `server/` (accounts, model, indexes), `space/` (Knowledge notes and attachments), `reports/` (operational documents), and private `secrets/`. Containers have read-only roots, no Linux capabilities, and only private-network access. The agent's upstream account is restricted to write access to the private Knowledge and Reports spaces, **without Runtime API**. The adapter never proxies arbitrary SilverBullet shell, runtime or admin methods.
+The installer owns persistent state at `server/` (accounts, model, indexes), `space/` (Knowledge notes and attachments), `reports/` (operational documents), and private `secrets/`. Bootstrap stores the SilverBullet-issued agent token atomically under `credentials/token`; only bootstrap can write that directory. Installer secrets are mounted individually and read-only. Containers have read-only roots, no Linux capabilities, and only private-network access. The agent's upstream account is restricted to write access to the private Knowledge and Reports spaces, **without Runtime API**. The adapter never proxies arbitrary SilverBullet shell, runtime or admin methods.
 
 ## Automatic semantic search
 
@@ -89,14 +89,16 @@ Both spaces have separate persistent bind mounts and manifest state directories.
 
 ## Install and update
 
+This revision targets a fresh managed installation. The previous layout rewrote an installer-owned secret; in-place upgrade from that layout is not supported by this change. Preserve the old instance if its content is needed.
+
 For an empty new instance, using a Switchboard version with schema-v2 add-on support:
 
 ```sh
-./switchboard addon https://github.com/onogai/agent-switchboard-silverbullet.git --name silverbullet3 --target production
+./switchboard addon https://github.com/onogai/agent-switchboard-knowledge.git --name knowledge
 ./switchboard addons
 ```
 
-For an **existing** SilverBullet 3 instance, use the normal Switchboard add-on update procedure on the same instance. Keep its existing `server/`, `space/` and `secrets/` directories. The installer creates the new `reports/` state directory. **Do not run the SilverBullet 2 → 3 migration again**. The bootstrap recognizes the configured accounts, space, token and model, and applies only necessary changes. New tools may require enabling their grants in Switchboard Manager.
+For installations already using this credential layout, normal updates preserve `server/`, `space/`, `reports/`, `credentials/`, and `secrets/`. Bootstrap verifies existing accounts, spaces and token without silently rotating credentials. New tools may require reviewing grants.
 
 For a genuinely old 2.12 installation, see [docs/silverbullet-3-migration.md](docs/silverbullet-3-migration.md); that migration is a separate, one-time task.
 
