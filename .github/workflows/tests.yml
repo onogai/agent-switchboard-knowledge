@@ -1,7 +1,7 @@
 name: Standalone SilverBullet add-on checks
 on:
   push:
-    branches: [main, feat/standalone-addon]
+    branches: [main, feat/deployment-contract-r1.3]
   pull_request:
 
 jobs:
@@ -11,6 +11,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -18,7 +21,7 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Compile and unit-test independent add-on
         run: |
-          python -m compileall -q silverbullet_mcp scripts tests addon_compose_policy.py
+          python -m compileall -q silverbullet_mcp scripts tests deploy.py
           python -m unittest discover -s tests -p 'test_*.py' -v
       - name: Confirm no Switchboard Core code is vendored
         run: |
@@ -33,10 +36,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install package dependencies
         run: python -m pip install -r requirements.txt
       - name: Exercise pinned SilverBullet image on disposable state
-        run: python -m scripts.silverbullet_full_addon_compose_e2e --confirm-disposable-test
+        run: |
+          export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          unset LD_LIBRARY_PATH
+          python3 -m scripts.silverbullet_full_addon_compose_e2e --confirm-disposable-test

@@ -1,12 +1,6 @@
-schema: 2
 id: silverbullet
 name: SilverBullet Knowledge
 icon: assets/icon.svg
-compose: compose.addon.yaml
-service: silverbulletadapter
-services: silverbulletapp,silverbulletbootstrap,silverbulletadapter
-state_dirs: server,space,reports,credentials
-secret_files: password,agentpass,mcptoken
 mcp_auth: bearer
 mcp_port: 8773
 mcp_path: /mcp
