@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import time
 
@@ -109,12 +110,12 @@ def _patch(http: httpx.Client, endpoint: str, payload: dict) -> dict:
     return _expect(http.patch(endpoint, json=payload))
 
 
-def _configure_agent(http: httpx.Client, agentpass: str) -> None:
+def _configure_agent(http: httpx.Client) -> None:
     user_endpoint = f"/.dashboard/api/admin/users/{AGENT}"
     r = http.get(user_endpoint)
     if r.status_code == 404:
         _post(http, "/.dashboard/api/admin/users", {
-            "username": AGENT, "password": agentpass, "admin": False,
+            "username": AGENT, "password": secrets.token_urlsafe(48), "admin": False,
         })
         user = _get(http, user_endpoint)
     else:
@@ -317,14 +318,13 @@ def _phase(stage: str) -> None:
 
 def run() -> None:
     _phase("preflight")
-    if not BASE.startswith("http://addon-") or not BASE.endswith("-silverbulletapp:3000"):
+    if BASE != "http://silverbulletapp:3000":
         raise KnowledgeError("Bootstrap requires the private add-on SilverBullet endpoint.")
     directory = Path(os.environ.get("SILVERBULLET_BOOTSTRAP_SECRETS_DIR",
                                     "/run/addon-secrets"))
     if not directory.is_dir() or directory.is_symlink():
         raise KnowledgeError("Private bootstrap secrets directory is missing.")
     adminpass = _secret(directory, "password")
-    agentpass = _secret(directory, "agentpass")
     token_path = Path(os.environ.get("SILVERBULLET_AGENT_TOKEN_FILE", "/credentials/token"))
     if not token_path.parent.is_dir() or token_path.parent.is_symlink():
         raise KnowledgeError("Private agent credential directory is missing.")
@@ -344,7 +344,7 @@ def run() -> None:
         _phase("admin-login")
         _login(http, adminpass)
         _phase("configure-agent-permissions")
-        _configure_agent(http, agentpass)
+        _configure_agent(http)
         _phase("configure-reports-space")
         _configure_reports(http)
         _phase("issue-and-verify-api-token")

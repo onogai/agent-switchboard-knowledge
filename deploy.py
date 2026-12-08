@@ -8,7 +8,7 @@ import sys
 from switchboard_shared import deployment as shared
 
 DIRECTORIES = ("server", "space", "reports", "credentials", "secrets")
-SECRETS = ("password", "agentpass", "mcptoken")
+SECRETS = ("password", "mcptoken")
 MODELS = {"granite-embedding-97m-multilingual-r2", "multilingual-e5-small", "off"}
 DEFAULT_MODEL = "granite-embedding-97m-multilingual-r2"
 

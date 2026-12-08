@@ -73,6 +73,7 @@ class FakeV3:
                 self.model_changes += 1
                 return ok({"model": self.search_model})
         if endpoint == "users" and method == "POST":
+            assert len(payload["password"]) >= 48
             self.users[payload["username"]] = {
                 "admin": payload.get("admin", False), "disabled": False, "tokens": {},
             }
@@ -119,7 +120,6 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         self.secrets = Path(self.tmp.name)
         for key, value in (
             ("password", "admin-secret-" + "p"*48),
-            ("agentpass", "agent-secret-" + "p"*48),
         ):
             f = self.secrets / key
             f.write_text(value)
@@ -136,7 +136,7 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         self.mock_client = patch.object(bootstrap.httpx, "Client", side_effect=factory)
         self.mock_client.start()
         self.addCleanup(self.mock_client.stop)
-        self.mock_base = patch.object(bootstrap, "BASE", "http://addon-test-silverbulletapp:3000")
+        self.mock_base = patch.object(bootstrap, "BASE", "http://silverbulletapp:3000")
         self.mock_base.start()
         self.addCleanup(self.mock_base.stop)
         self.mock_env = patch.dict(os.environ, {
@@ -235,6 +235,12 @@ class SilverBullet3BootstrapTests(unittest.TestCase):
         with self.assertRaisesRegex(KnowledgeError, "refusing silent rotation"):
             bootstrap.run()
         self.assertEqual(1, self.backend.mint_count)
+
+    def test_bootstrap_refuses_nonprivate_endpoint(self):
+        with patch.object(bootstrap, "BASE", "http://unexpected:3000"):
+            with self.assertRaisesRegex(KnowledgeError, "private add-on"):
+                bootstrap.run()
+        self.assertEqual(0, self.backend.setup_count)
 
     def test_untrusted_secret_file_permissions_rejected(self):
         (self.secrets / "password").chmod(0o644)

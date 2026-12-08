@@ -57,12 +57,6 @@ services:
         bind:
           create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/secrets/agentpass"
-        target: /run/addon-secrets/agentpass
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
         source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/credentials"
         target: /credentials
         bind:

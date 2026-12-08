@@ -386,8 +386,9 @@ asyncio.run(main())
             _v3_search_probe(mcp)
             result = _accept(mcp)
             print("PASS real SilverBullet bootstrap, 17-tool catalog, authenticated read/write/ETag/feedback and both search spaces",flush=True)
+            assert not (state / "secrets/agentpass").exists()
             token = state / "credentials/token"
-            identity = {p: p.read_bytes() for p in [token, *(state/"secrets"/n for n in ("password","agentpass","mcptoken"))]}
+            identity = {p: p.read_bytes() for p in [token, *(state/"secrets"/n for n in ("password","mcptoken"))]}
             spaces = json.loads((state/"server/spaces.json").read_text())
             pages = {p.relative_to(state): p.read_bytes() for folder in ("space","reports") for p in (state/folder).rglob("*.md")}
             stop(name,state)
