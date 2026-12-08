@@ -31,6 +31,8 @@ def deploy(standalone):
     values = shared.read_environment(standalone_name="silverbullet" if standalone else None)
     state = Path(values["SWITCHBOARD_ADDON_STATE_DIR"])
     name, network = values["SWITCHBOARD_ADDON_INSTANCE_NAME"], values["SWITCHBOARD_NETWORK"]
+    if name in {"silverbulletapp", "silverbulletbootstrap"}:
+        raise shared.DeploymentError("Instance name collides with internal SilverBullet service")
     os.umask(0o077)
     owned = shared.check_namespace(shared.inspect_containers(), name, state, network)
     shared.ensure_network(network, standalone=standalone)

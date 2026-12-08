@@ -295,7 +295,7 @@ def owned(name, state):
 
 
 def deploy(state, name, network, standalone=False, fail=False):
-    env = os.environ | shared.deployment_environment(name, state, network, os.getuid(), os.getgid())
+    env = os.environ | shared.deployment_environment(name, state, network, str(os.getuid()), str(os.getgid()))
     entry = ROOT / ("install_standalone.sh" if standalone else "install_addon.sh")
     result = subprocess.run([str(entry)], cwd=ROOT, env=env, text=True,
                             capture_output=True, timeout=1200)
@@ -369,8 +369,19 @@ def run():
             mcp = inspect_project(name,state,network)
             _probe(mcp)
             _mcp_auth_probe(mcp)
-            (state / "space/Wiki").mkdir(exist_ok=True)
-            (state / "space/Wiki/E2E-Sentinel.md").write_text("# Disposable add-on acceptance\n")
+            docker("exec", "-i", mcp, "python", "-", input_text="""
+import asyncio, os
+from pathlib import Path
+from fastmcp import Client
+async def main():
+    token = Path(os.environ["SILVERBULLET_MCP_TOKEN_FILE"]).read_text().strip()
+    async with Client("http://127.0.0.1:8773/mcp", timeout=15, auth=token) as client:
+        result = await client.call_tool("notes_create_wiki_page", {
+            "page": "Wiki/E2E-Sentinel", "content": "# Disposable add-on acceptance\\n",
+            "idempotent": True})
+        assert not result.is_error
+asyncio.run(main())
+""")
             _api_probe(mcp)
             _v3_search_probe(mcp)
             result = _accept(mcp)
