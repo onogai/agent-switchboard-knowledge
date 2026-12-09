@@ -6,13 +6,13 @@ Existing add-on ID **silverbullet** and instance names are intentionally unchang
 
 ## Components and storage
 
-Three private Compose services, with no published host ports:
+Three Compose services, with no published host ports in integrated mode. App and bootstrap join only a project-private bridge (outbound access remains available for local model downloads); the adapter also joins the Switchboard network.
 
 - **silverbulletapp:** official image pinned by digest, with upstream MCP and shell disabled.
 - **silverbulletbootstrap:** idempotently provisions SilverBullet 3 and its search model using the authenticated admin API, then exits.
 - **silverbulletadapter:** FastMCP server with a dedicated bearer token, a non-admin SilverBullet API token, and read-only local Markdown visibility for browsing.
 
-The installer owns persistent state at `server/` (accounts, model, indexes), `space/` (Knowledge notes and attachments), `reports/` (operational documents), and private `secrets/`. Bootstrap stores the SilverBullet-issued agent token atomically under `credentials/token`; only bootstrap can write that directory. Installer secrets are mounted individually and read-only. Containers have read-only roots, no Linux capabilities, and only private-network access. The agent's upstream account is restricted to write access to the private Knowledge and Reports spaces, **without Runtime API**. The adapter never proxies arbitrary SilverBullet shell, runtime or admin methods.
+The add-on owns persistent state at `server/` (accounts, model, indexes), `space/` (Knowledge notes and attachments), `reports/` (operational documents), and private `secrets/`. Bootstrap stores the SilverBullet-issued agent token atomically under `credentials/token`; only bootstrap can write that directory. The add-on generates only the administrator password and MCP bearer as installer secrets, mounted individually and read-only. The non-admin agent receives a random password at account creation; it is never persisted because the agent authenticates exclusively by its API token. An obsolete retained agentpass file is ignored, not deleted. Containers have read-only roots, no Linux capabilities, and only private-network access. The agent's upstream account is restricted to write access to the private Knowledge and Reports spaces, **without Runtime API**. The adapter never proxies arbitrary SilverBullet shell, runtime or admin methods.
 
 ## Automatic semantic search
 
@@ -20,7 +20,7 @@ On the first install **and on subsequent bootstrap runs**, the bootstrap selects
 
 `KNOWLEDGE_SEMANTIC_MODEL=granite-embedding-97m-multilingual-r2`
 
-The other supported values are `multilingual-e5-small` or `off`. This environment variable is passed through to the bootstrap Compose service. Existing matching configuration is left untouched: **no repeated download and no index rebuild**. Changing the model deliberately rebuilds embeddings; existing Markdown content is unaffected.
+The other supported values are `multilingual-e5-small` or `off`. Native deployment reads the optional private state file `settings.json` (0600), e.g. `{"semantic_model":"off"}`, and passes the selected model to bootstrap. Default remains unchanged. Existing matching configuration is left untouched: **no repeated download and no index rebuild**. Changing the model deliberately rebuilds embeddings; existing Markdown content is unaffected.
 
 SilverBullet downloads the chosen model and indexes pages asynchronously. Check `notes_search_status` before expecting `mode="natural"` and `notes_related_pages` to give semantic results. While the index is building, `natural` may fall back to lexical results with a `partial` flag/notice. Once idle, SilverBullet unloads the model from RAM after five minutes; indexes remain on disk. No external embedding API is used.
 
@@ -85,26 +85,25 @@ The first upgrade changes the existing Knowledge URL binding in place via the
 Admin API; its ID, files and membership are retained. No exclusion lists are needed. The same agent token is authorized in both
 spaces. Bootstrap creates Reports if missing and otherwise verifies its
 settings, preserving existing Knowledge documents, ID and token.
-Both spaces have separate persistent bind mounts and manifest state directories.
+Both spaces have separate persistent bind mounts owned by the add-on.
 
 ## Install and update
 
-This revision targets a fresh managed installation. The previous layout rewrote an installer-owned secret; in-place upgrade from that layout is not supported by this change. Preserve the old instance if its content is needed.
-
-For an empty new instance, using a Switchboard version with schema-v2 add-on support:
+Install through a native Switchboard checkout:
 
 ```sh
-./switchboard addon https://github.com/onogai/agent-switchboard-knowledge.git --name knowledge
-./switchboard addons
+./switchboard addon install https://github.com/onogai/agent-switchboard-knowledge.git --name knowledge
 ```
 
-For installations already using this credential layout, normal updates preserve `server/`, `space/`, `reports/`, `credentials/`, and `secrets/`. Bootstrap verifies existing accounts, spaces and token without silently rotating credentials. New tools may require reviewing grants.
+Standalone: clone with `git clone --recurse-submodules https://github.com/onogai/agent-switchboard-knowledge.git`, then run `./install_standalone.sh` as a non-root Docker operator. Its bearer-authenticated MCP endpoint listens on host loopback port 8773; no SilverBullet admin port is published. Both entry points use the same deployment code. After updating a checkout run `git submodule update --init --recursive`.
+
+State is `<deployment-root>/addons/<instance>/state` in integrated mode. Retain `server/`, `space/`, `reports/`, `credentials/`, `secrets/` and optional `settings.json`. The add-on provisions missing credentials only on first bootstrap; later deployment verifies retained identity and does not rotate existing keys. The old layout is migrated separately, not silently adopted by the installer.
 
 For a genuinely old 2.12 installation, see [docs/silverbullet-3-migration.md](docs/silverbullet-3-migration.md); that migration is a separate, one-time task.
 
 ## Verification
 
-The default GitHub Actions workflow runs compile and unit tests once per push:
+GitHub Actions runs compile and unit tests and the native installer acceptance test:
 
 ```sh
 python -m pip install -r requirements.txt

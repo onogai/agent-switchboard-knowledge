@@ -1,12 +1,4 @@
-"""Disposable full SilverBullet add-on Compose acceptance on an ISOLATED Docker host.
-
-Tests the actual schema-v2 packaging, three services, private network,
-automatic bootstrap and seventeen real HTTP MCP tools. NEVER points at production
-data, production networks, production Core/Registry or host ports.
-
-Operator-only. Can coexist with other Docker projects: creates and removes
-only randomly named, disposable test resources. No production migration.
-"""
+"""Real native installer acceptance on isolated disposable Docker state."""
 from __future__ import annotations
 
 import argparse
@@ -15,13 +7,12 @@ import os
 import re
 from pathlib import Path
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
-from addon_compose_policy import validate_v2
+from switchboard_shared import deployment as shared
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,15 +85,6 @@ def docker(*args: str, **kwargs) -> str:
     return command("docker", *args, **kwargs)
 
 
-def _compose(source: Path, env_path: Path, project: str, *args: str,
-             timeout_s: int = 180) -> str:
-    return docker(
-        "compose", "--project-name", project, "--project-directory", str(source),
-        "--env-file", str(env_path), "-f", str(source / "compose.addon.yaml"),
-        *args, timeout_s=timeout_s,
-    )
-
-
 def _bootstrap_failure(container: str) -> str:
     """Extract only our allowlisted diagnostic marker, never raw container logs.
 
@@ -134,38 +116,6 @@ def _bootstrap_failure(container: str) -> str:
     if last_phase:
         return f"Bootstrap stopped during {last_phase[-1]} (see host Docker logs)"
     return "Bootstrap exited unsuccessfully (no safe diagnostic marker found)"
-
-
-def _inspect_bootstrap_exit(container: str) -> tuple[str, int | None]:
-    """Report only the state and exit code of this disposable bootstrap."""
-    try:
-        info = json.loads(docker("inspect", container))[0]["State"]
-    except (AcceptanceError, ValueError, IndexError, KeyError, TypeError):
-        return ("unknown", None)
-    state = info.get("Status")
-    exit_code = info.get("ExitCode")
-    return (state if state in {"running", "exited", "created", "dead", "restarting"} else "unknown",
-            exit_code if type(exit_code) is int else None)
-
-
-def _installer_wait_failure(source: Path, env_path: Path, project: str,
-                            bootstrap_id: str, original: AcceptanceError) -> AcceptanceError:
-    """Distinguish a failed second bootstrap from Compose --wait orchestration.
-
-    Do not print raw Compose output or Docker logs; the bootstrap emits
-    allowlisted phase labels that carry no page content or credentials.
-    """
-    current = _compose(source, env_path, project, "ps", "-a", "-q",
-                       "silverbulletbootstrap")
-    if not current:
-        return AcceptanceError(f"{original}; bootstrap container missing")
-    state, code = _inspect_bootstrap_exit(current)
-    if state == "exited" and code != 0:
-        return AcceptanceError(f"{original}; {_bootstrap_failure(current)}")
-    return AcceptanceError(
-        f"{original}; bootstrap state={state}, exit_code={code}; "
-        "Compose lifecycle/--wait failure without failed bootstrap"
-    )
 
 
 def _probe(container: str) -> None:
@@ -334,289 +284,159 @@ print("E2E_RESULT:" + json.dumps(result, sort_keys=True))
             if not (data.get("catalog_checked") and data.get("read_checked") and
                     data.get("write_checked") and data.get("etag_checked") and
                     data.get("disposable_pages_created") == 2):
-                raise AcceptanceError("Incomplete eleven-tool HTTP acceptance")
+                raise AcceptanceError("Incomplete 17-tool HTTP acceptance")
             return data
-    raise AcceptanceError("Eleven-tool MCP acceptance returned no result")
-
-
-def _assert_unused_project(project: str, network: str) -> None:
-    """Refuse collisions with this test's generated project/network.
-
-    An occupied Docker daemon is fine; only resources belonging to our
-    randomized namespace may be created or destroyed by this script.
-    """
-    used = docker("ps", "-aq", "--filter",
-                  "label=com.docker.compose.project=" + project)
-    networks = docker("network", "ls", "--format", "{{.Name}}",
-                      "--filter", "name=^" + network + "$")
-    if used.strip() or network in networks.splitlines():
-        raise AcceptanceError("Randomized Docker E2E project/network already exists")
+    raise AcceptanceError("17-tool MCP acceptance returned no result")
 
 
 
-def _inspect(container: str, network: str, state: Path, *,
-             readonly_targets: frozenset[str] = frozenset()) -> None:
-    info = json.loads(docker("inspect", container))[0]
-    host = info["HostConfig"]
-    if (host.get("PortBindings") or host.get("Privileged") or
-        host.get("CapAdd") or not host.get("ReadonlyRootfs") or
-        "ALL" not in (host.get("CapDrop") or [])):
-        raise AcceptanceError("Container has unsafe host exposure or privileges")
-    if set(info["NetworkSettings"]["Networks"]) != {network}:
-        raise AcceptanceError("Container joined an unexpected Docker network")
-    for mount in info["Mounts"]:
-        src = Path(mount["Source"]).resolve()
-        if src != state and state not in src.parents:
-            raise AcceptanceError("Container mounted data outside disposable state")
-        if mount["Destination"] in readonly_targets and mount["RW"]:
-            raise AcceptanceError("MCP knowledge/token mounts must be read-only")
+def owned(name, state):
+    return shared.owned_project(shared.inspect_containers(), name, state)
 
 
-def _stage_package(source: Path) -> None:
-    """Stage only build/Compose inputs, never local venv, state or secrets.
-
-    The staging source is a Git checkout; allowlisting files prevents an
-    operator's unrelated working-tree files entering the temporary context.
-    """
-    source.mkdir(mode=0o700)
-    for name in (
-        ".dockerignore", "Dockerfile", "requirements.txt",
-        "compose.addon.yaml", "switchboard-addon.yaml",
-    ):
-        src = PACKAGE / name
-        if src.is_symlink() or not src.is_file():
-            raise AcceptanceError(f"Missing or unsafe add-on package file: {name}")
-        shutil.copyfile(src, source / name)
-    package = PACKAGE / "silverbullet_mcp"
-    if package.is_symlink() or not package.is_dir():
-        raise AcceptanceError("Missing or unsafe SilverBullet MCP package")
-    dest = source / "silverbullet_mcp"
-    dest.mkdir(mode=0o700)
-    for file in sorted(package.glob("*.py")):
-        if file.is_symlink() or not file.is_file():
-            raise AcceptanceError("Unsafe Python source in SilverBullet MCP package")
-        shutil.copyfile(file, dest / file.name)
+def deploy(state, name, network, standalone=False, fail=False):
+    env = os.environ | shared.deployment_environment(name, state, network, str(os.getuid()), str(os.getgid()))
+    entry = ROOT / ("install_standalone.sh" if standalone else "install_addon.sh")
+    result = subprocess.run([str(entry)], cwd=ROOT, env=env, text=True,
+                            capture_output=True, timeout=1200)
+    if bool(result.returncode) != fail:
+        for row in owned(name, state):
+            if row["Config"]["Labels"]["com.docker.compose.service"] == "silverbulletbootstrap":
+                print(_bootstrap_failure(row["Id"]), flush=True)
+        raise AcceptanceError(f"Native installer exit {result.returncode}, expected failure={fail}")
 
 
-def run() -> dict:
-    if not PACKAGE.is_dir() or not ACCEPTANCE.is_file():
-        raise AcceptanceError("Required staged package or acceptance module absent")
-    # Preflight MUST precede all Docker network/build/container mutations.
-    suffix = secrets.token_hex(6)
-    project = "sbe2e" + suffix
-    network = "sb-e2e-" + suffix
-    _assert_unused_project(project, network)
-    with tempfile.TemporaryDirectory(prefix="switchboard-silverbullet-addon-e2e-") as td:
-        root = Path(td)
-        source = root / "source"
-        _stage_package(source)
-        state = root / "state"
-        state.mkdir(mode=0o700)
-        server = state / "server"
-        server.mkdir(mode=0o700)
-        space = state / "space"
-        space.mkdir(mode=0o700)
-        reports = state / "reports"
-        reports.mkdir(mode=0o700)
-        (space / "Wiki").mkdir(mode=0o700)
-        (space / "Wiki" / "E2E-Sentinel.md").write_text(
-            "# Disposable add-on acceptance\n", encoding="utf-8"
-        )
-        secret_dir = state / "secrets"
-        secret_dir.mkdir(mode=0o700)
-        credentials = state / "credentials"
-        credentials.mkdir(mode=0o700)
-        password = secrets.token_urlsafe(48)
-        mcp_token = secrets.token_urlsafe(48)
-        for filename, value in (("password", password),
-                                ("agentpass", secrets.token_urlsafe(48)),
-                                ("mcptoken", mcp_token)):
-            secret_file = secret_dir / filename
-            secret_file.write_text(value + "\n", encoding="utf-8")
-            secret_file.chmod(0o600)
-        env_path = root / "config.env"
-        env_path.write_text(
-            f"SWITCHBOARD_ADDON_INSTANCE={project}\n"
-            f"SWITCHBOARD_ADDON_STATE={state}\n"
-            f"SWITCHBOARD_ADDONS_NETWORK={network}\n"
-            f"HOST_UID={os.getuid()}\nHOST_GID={os.getgid()}\n"
-            "KNOWLEDGE_SEMANTIC_MODEL=off\n",
-            encoding="utf-8",
-        )
-        env_path.chmod(0o600)
-        network_created = False
-        phase = "create temporary Docker network"
+def inspect_project(name, state, network, standalone=False):
+    rows = {r["Config"]["Labels"]["com.docker.compose.service"]: r for r in owned(name, state)}
+    assert set(rows) == {"silverbulletapp", "silverbulletbootstrap", name}
+    private = name + "_private"
+    for service, row in rows.items():
+        host = row["HostConfig"]
+        assert row["Config"]["User"] == f"{os.getuid()}:{os.getgid()}"
+        assert host["ReadonlyRootfs"] and not host["Privileged"] and not host.get("CapAdd")
+        assert "ALL" in host["CapDrop"]
+        assert any(x.startswith("no-new-privileges") for x in host["SecurityOpt"])
+        assert set(row["NetworkSettings"]["Networks"]) == ({private, network} if service == name else {private})
+        if service == "silverbulletbootstrap":
+            assert row["State"]["Status"] == "exited" and row["State"]["ExitCode"] == 0
+        else:
+            assert row["State"]["Running"]
+        for mount in row["Mounts"]:
+            if mount["Type"] == "tmpfs":
+                continue
+            assert mount["Type"] == "bind" and state in Path(mount["Source"]).parents
+            assert Path(mount["Source"]).name != "secrets"
+            if service == name or state / "secrets" in Path(mount["Source"]).parents:
+                assert not mount["RW"]
+        if standalone and service == name:
+            assert row["NetworkSettings"]["Ports"]["8773/tcp"] == [{"HostIp":"127.0.0.1","HostPort":"8773"}]
+        else:
+            assert not host.get("PortBindings")
+    return rows[name]["Id"]
+
+
+def cleanup(name, state, network):
+    rows = owned(name, state)
+    if rows:
+        docker("rm", "-f", "-v", *(r["Id"] for r in rows))
+    for candidate in (name + "_private", network):
+        if candidate in docker("network", "ls", "--format", "{{.Name}}").splitlines():
+            docker("network", "rm", candidate)
+
+
+def stop(name, state):
+    running = [r["Id"] for r in owned(name, state) if r["State"]["Running"]]
+    if running:
+        docker("stop", *running)
+
+
+def run():
+    assert os.getuid() > 0 and os.getgid() > 0
+    assert not docker("ps", "-aq") and not docker("volume", "ls", "-q")
+    name = "knowledgeci" + secrets.token_hex(4)
+    local = name + "s"
+    network, local_network = name + "net", local + "net"
+    with tempfile.TemporaryDirectory(prefix="knowledge-native-") as directory:
+        state, standalone = Path(directory) / "state", Path(directory) / "standalone"
+        for path in (state, standalone):
+            path.mkdir(mode=0o700)
+            config = path / "settings.json"
+            config.write_text('{"semantic_model":"off"}')
+            config.chmod(0o600)
+        docker("network", "create", network)
         try:
-            docker("network", "create", "--internal", network)
-            network_created = True
-            phase = "render Docker Compose config"
-            rendered = json.loads(_compose(source, env_path, project, "config", "--format", "json"))
-            phase = "validate schema-v2 Compose policy"
-            validate_v2(rendered, root, {
-                "services": ["silverbulletapp", "silverbulletbootstrap", "silverbulletadapter"],
-                "service": "silverbulletadapter",
-                "instance": project, "addon_id": "silverbullet", "network": network,
-                "secret_files": ["password", "agentpass", "mcptoken"],
-            })
-            phase = "pull pinned SilverBullet 3 slim image"
-            print("E2E: " + phase, flush=True)
-            _compose(source, env_path, project, "pull", "silverbulletapp", timeout_s=900)
-            phase = "build standalone MCP and bootstrap images"
-            print("E2E: " + phase, flush=True)
-            _compose(source, env_path, project, "build", "silverbulletbootstrap",
-                     "silverbulletadapter", timeout_s=900)
-            phase = "start SilverBullet 3 server"
-            print("E2E: " + phase, flush=True)
-            _compose(source, env_path, project, "up", "-d", "--no-build",
-                     "silverbulletapp", timeout_s=180)
-            sb = _compose(source, env_path, project, "ps", "-q", "silverbulletapp")
-            if not sb:
-                raise AcceptanceError("SilverBullet server container was not created")
-            _inspect(sb, network, state)
-            phase = "start SilverBullet 3 bootstrap"
-            print("E2E: " + phase, flush=True)
-            _compose(source, env_path, project, "up", "-d", "--no-build",
-                     "silverbulletbootstrap", timeout_s=180)
-            init = _compose(source, env_path, project, "ps", "-a", "-q", "silverbulletbootstrap")
-            if not init:
-                raise AcceptanceError("Bootstrap container was not created")
-            _inspect(init, network, state)
-            phase = "wait for one-shot bootstrap to exit successfully"
-            print("E2E: " + phase, flush=True)
-            for attempt in range(210):
-                init_state = json.loads(docker("inspect", init))[0]["State"]
-                if init_state.get("Status") == "exited":
-                    if init_state.get("ExitCode") != 0:
-                        raise AcceptanceError(_bootstrap_failure(init))
-                    break
-                if init_state.get("Status") in {"dead", "removing"}:
-                    raise AcceptanceError("Bootstrap container stopped unexpectedly")
-                if attempt == 209:
-                    raise AcceptanceError("Bootstrap did not complete within 210 seconds")
-                time.sleep(1)
-            phase = "start authenticated adapter after bootstrap"
-            print("E2E: " + phase, flush=True)
-            # The one-shot bootstrap already exited successfully. Starting
-            # dependencies again can re-run setup and make this step fail even
-            # when the adapter itself is healthy. Production Compose still
-            # declares and enforces the dependency on a normal full startup.
-            _compose(source, env_path, project, "up", "-d", "--no-build",
-                     "--no-deps", "silverbulletadapter", timeout_s=180)
-            mcp = _compose(source, env_path, project, "ps", "-q", "silverbulletadapter")
-            if not mcp:
-                raise AcceptanceError("MCP adapter was not created")
-            _inspect(mcp, network, state, readonly_targets=frozenset({
-                "/knowledge", "/reports", "/credentials",
-                "/run/secrets/silverbullet-mcp-token",
-            }))
-            if not (server / "users.json").is_file() or not (server / "spaces.json").is_file():
-                raise AcceptanceError("Dashboard was not initialized")
-            if not (credentials / "token").read_text().strip().startswith("sbt_"):
-                raise AcceptanceError("Server-issued API token was not persisted")
-            users = json.loads((server / "users.json").read_text())
-            if users.get("admin", {}).get("admin") is not True or \
-                    users.get("switchboard-agent", {}).get("admin") is not False:
-                raise AcceptanceError("Missing restricted agent identity")
-            spaces = json.loads((server / "spaces.json").read_text())
-            entries = spaces.get("spaces", spaces)
-            if not any(v.get("name") == "Knowledge" for v in entries.values() if isinstance(v, dict)):
-                raise AcceptanceError("Knowledge space was not initialized")
-            knowledge_entries = [v for v in entries.values() if isinstance(v, dict) and v.get("name") == "Knowledge"]
-            if len(knowledge_entries) != 1 or knowledge_entries[0].get("binding") != {"prefix": "/knowledge"}:
-                raise AcceptanceError("Knowledge binding was not initialized")
-            report_entries = [v for v in entries.values() if isinstance(v, dict) and v.get("name") == "Reports"]
-            if len(report_entries) != 1 or report_entries[0].get("semanticSearch") is not False:
-                raise AcceptanceError("Reports space was not initialized with semantic search disabled")
-            before_token = (credentials / "token").read_bytes()
-            before_entries = entries
-            phase = "wait for MCP initialize/tools/list"
-            for attempt in range(50):
-                try:
-                    _probe(mcp)
-                    break
-                except AcceptanceError:
-                    if attempt == 49:
-                        raise AcceptanceError("MCP initialize/tools/list never became ready")
-                    time.sleep(2)
-            phase = "reject anonymous/invalid MCP bearer"
-            _mcp_auth_probe(mcp)
-            phase = "authenticate real SilverBullet filesystem API"
-            _api_probe(mcp)
-            phase = "verify SilverBullet 3 overview and indexed full-text search"
-            print("E2E: " + phase, flush=True)
-            _v3_search_probe(mcp)
-            phase = "exercise seventeen MCP tools, writes, feedback and ETags"
-            result = _accept(mcp)
-            phase = "verify persistent disposable Markdown writes"
-            files = list(space.rglob("*.md"))
-            if len(files) < 3:
-                raise AcceptanceError("MCP writes not persisted in disposable Markdown space")
-            # The Switchboard host installer uses a single Compose up --wait
-            # for every service, including the completed one-shot bootstrap.
-            # Reproduce that exact lifecycle on disposable data before any
-            # user tries installing the add-on through the production CLI.
-            phase = "verify Switchboard installer-style Compose up --wait"
-            print("E2E: " + phase, flush=True)
-            try:
-                _compose(source, env_path, project, "up", "-d", "--no-build",
-                         "--wait", "silverbulletapp", "silverbulletbootstrap",
-                         "silverbulletadapter", timeout_s=240)
-            except AcceptanceError as original:
-                raise _installer_wait_failure(
-                    source, env_path, project, init, original
-                ) from original
-            phase = "verify MCP remains available after installer-style startup"
+            deploy(state,name,network)
+            mcp = inspect_project(name,state,network)
             _probe(mcp)
-            after = json.loads((server / "spaces.json").read_text())
-            if after.get("spaces", after) != before_entries or (credentials / "token").read_bytes() != before_token:
-                raise AcceptanceError("Repeated bootstrap changed existing space configuration or token")
-            if not (reports / "News" / "Acceptance.md").is_file():
-                raise AcceptanceError("Reports document did not persist across bootstrap")
-            return {
-                "official_silverbullet": "3.0-edge-slim (digest pinned)",
-                "compose_service_count": 3,
-                "bootstrap_complete": True,
-                "installer_style_compose_wait_verified": True,
-                "private_internal_network": True,
-                "host_ports_published": False,
-                "mcp_tools_tested": 17,
-                "mcp_bearer_required": True,
-                "mcp_anonymous_and_invalid_rejected": True,
-                "read_write_etag_feedback_verified": True,
-                "disposable_data_only": True,
-                "production_registry_changed": False,
-                "acceptance": result,
-            }
-        except Exception as exc:
-            # All AcceptanceError text is authored and sanitized; never echo
-            # raw subprocess stderr/stdout or untrusted exception messages.
-            if isinstance(exc, AcceptanceError):
-                raise AcceptanceError(f"{phase}: {exc}") from exc
-            raise AcceptanceError(f"{phase}: {type(exc).__name__}") from exc
+            _mcp_auth_probe(mcp)
+            docker("exec", "-i", mcp, "python", "-", input_text="""
+import asyncio, os
+from pathlib import Path
+from fastmcp import Client
+async def main():
+    token = Path(os.environ["SILVERBULLET_MCP_TOKEN_FILE"]).read_text().strip()
+    async with Client("http://127.0.0.1:8773/mcp", timeout=15, auth=token) as client:
+        result = await client.call_tool("notes_create_wiki_page", {
+            "page": "Wiki/E2E-Sentinel", "content": "# Disposable add-on acceptance\\n",
+            "idempotent": True})
+        assert not result.is_error
+asyncio.run(main())
+""")
+            _api_probe(mcp)
+            _v3_search_probe(mcp)
+            result = _accept(mcp)
+            print("PASS real SilverBullet bootstrap, 17-tool catalog, authenticated read/write/ETag/feedback and both search spaces",flush=True)
+            assert not (state / "secrets/agentpass").exists()
+            token = state / "credentials/token"
+            identity = {p: p.read_bytes() for p in [token, *(state/"secrets"/n for n in ("password","mcptoken"))]}
+            spaces = json.loads((state/"server/spaces.json").read_text())
+            pages = {p.relative_to(state): p.read_bytes() for folder in ("space","reports") for p in (state/folder).rglob("*.md")}
+            stop(name,state)
+            deploy(state,name,network)
+            mcp = inspect_project(name,state,network)
+            _probe(mcp)
+            _api_probe(mcp)
+            assert all(p.read_bytes()==v for p,v in identity.items())
+            assert json.loads((state/"server/spaces.json").read_text())==spaces
+            assert all((state/p).read_bytes()==v for p,v in pages.items())
+            print("PASS native redeploy retains spaces, documents, administrator credentials and server-issued agent token",flush=True)
+            stop(name,state)
+            for path in (token,state/"secrets/mcptoken",state/"server/users.json"):
+                saved=path.with_suffix(".saved")
+                path.rename(saved)
+                deploy(state,name,network,fail=True)
+                assert not path.exists()
+                saved.rename(path)
+            wrong_token = "sbt_" + secrets.token_hex(32) + "\n"
+            token.write_text(wrong_token)
+            deploy(state,name,network,fail=True)
+            failed = owned(name,state)
+            init, = [r for r in failed if r["Config"]["Labels"]["com.docker.compose.service"] == "silverbulletbootstrap"]
+            assert init["State"]["ExitCode"] != 0
+            assert "token-verification" in _bootstrap_failure(init["Id"])
+            assert not any(r["State"]["Running"] for r in failed
+                           if r["Config"]["Labels"]["com.docker.compose.service"] == name)
+            assert token.read_text() == wrong_token
+            token.write_bytes(identity[token])
+            deploy(state,name,network)
+            _probe(inspect_project(name,state,network))
+            assert all(p.read_bytes()==v for p,v in identity.items())
+            assert all((state/p).read_bytes()==v for p,v in pages.items())
+            print("PASS missing or mismatched retained identity rejected; corrected retry",flush=True)
+            deploy(standalone,local,local_network,standalone=True)
+            second=inspect_project(local,standalone,local_network,standalone=True)
+            _probe(second)
+            _mcp_auth_probe(second)
+            assert (standalone/"credentials/token").read_bytes()!=token.read_bytes()
+            assert (standalone/"secrets/mcptoken").read_bytes()!=(state/"secrets/mcptoken").read_bytes()
+            assert not (standalone/"space/Wiki/E2E-Sentinel.md").exists()
+            _probe(inspect_project(name,state,network))
+            print("PASS independent standalone instance, distinct bearer, isolated documents and loopback",flush=True)
+            return result
         finally:
-            if network_created:
-                # Project name and network name are randomized and created by
-                # this invocation. Never select any pre-existing resources.
-                # --rmi local removes only the project's locally built image.
-                cleanup_errors = []
-                try:
-                    _compose(source, env_path, project, "down", "--remove-orphans", "--rmi", "local")
-                except AcceptanceError:
-                    cleanup_errors.append("Compose down")
-                try:
-                    docker("network", "rm", network)
-                except AcceptanceError:
-                    cleanup_errors.append("Docker network removal")
-                if cleanup_errors:
-                    print(
-                        "WARNING: disposable E2E cleanup incomplete ("
-                        + ", ".join(cleanup_errors) + "). "
-                        "Inspect containers named " + project +
-                        " and network " + network +
-                        " before removing any resources. "
-                        "Do NOT use docker system prune.",
-                        file=sys.stderr,
-                    )
+            cleanup(local,standalone,local_network)
+            cleanup(name,state,network)
+            assert not docker("ps","-aq") and not docker("volume","ls","-q")
 
 
 def main(argv=None) -> int:

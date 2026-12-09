@@ -3,6 +3,8 @@ services:
     # SilverBullet 3.0 edge slim, pinned to immutable multi-arch manifest (2026-11-22).
     image: ghcr.io/silverbulletmd/silverbullet@sha256:f672bf25b2b32f7bf4eacd67f778bf1e6fc3a56d0d196a91fd93c91ea8765aab
     restart: unless-stopped
+    labels:
+      com.switchboard.addon.state: "${SWITCHBOARD_ADDON_STATE_DIR:?}"
     user: "${HOST_UID:?}:${HOST_GID:?}"
     environment:
       SB_FOLDER: /data
@@ -12,17 +14,21 @@ services:
       SB_DISABLE_SERVICE_WORKER: "1"
     volumes:
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/server"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/server"
         target: /data
+        bind:
+          create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/space"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/space"
         target: /knowledge
+        bind:
+          create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/reports"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/reports"
         target: /reports
-    networks:
-      addons:
-        aliases: ["addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletapp"]
+        bind:
+          create_host_path: false
+    networks: [private]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -34,28 +40,28 @@ services:
       dockerfile: Dockerfile
     command: ["python", "-m", "silverbullet_mcp.bootstrap"]
     restart: "no"
+    labels:
+      com.switchboard.addon.state: "${SWITCHBOARD_ADDON_STATE_DIR:?}"
     user: "${HOST_UID:?}:${HOST_GID:?}"
     environment:
       HOME: /tmp
-      KNOWLEDGE_BASE_URL: "http://addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletapp:3000"
+      KNOWLEDGE_BASE_URL: "http://silverbulletapp:3000"
       SILVERBULLET_BOOTSTRAP_SECRETS_DIR: /run/addon-secrets
       SILVERBULLET_AGENT_TOKEN_FILE: /credentials/token
       KNOWLEDGE_SEMANTIC_MODEL: "${KNOWLEDGE_SEMANTIC_MODEL:-granite-embedding-97m-multilingual-r2}"
     volumes:
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/password"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/secrets/password"
         target: /run/addon-secrets/password
         read_only: true
+        bind:
+          create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/agentpass"
-        target: /run/addon-secrets/agentpass
-        read_only: true
-      - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/credentials"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/credentials"
         target: /credentials
-    networks:
-      addons:
-        aliases: ["addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletbootstrap"]
+        bind:
+          create_host_path: false
+    networks: [private]
     depends_on: [silverbulletapp]
     read_only: true
     tmpfs: [/tmp]
@@ -63,10 +69,17 @@ services:
     security_opt: [no-new-privileges:true]
 
   silverbulletadapter:
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8773), timeout=2).close()"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
     build:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    labels:
+      com.switchboard.addon.state: "${SWITCHBOARD_ADDON_STATE_DIR:?}"
     user: "${HOST_UID:?}:${HOST_GID:?}"
     environment:
       HOME: /tmp
@@ -77,27 +90,36 @@ services:
       REPORTS_SPACE_DIR: /reports
       SILVERBULLET_MCP_WRITE_ENABLED: "true"
       KNOWLEDGE_TOKEN_FILE: /credentials/token
-      KNOWLEDGE_BASE_URL: "http://addon-${SWITCHBOARD_ADDON_INSTANCE}-silverbulletapp:3000"
+      KNOWLEDGE_BASE_URL: "http://silverbulletapp:3000"
     volumes:
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/space"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/space"
         target: /knowledge
         read_only: true
+        bind:
+          create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/reports"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/reports"
         target: /reports
         read_only: true
+        bind:
+          create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/credentials"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/credentials"
         target: /credentials
         read_only: true
+        bind:
+          create_host_path: false
       - type: bind
-        source: "${SWITCHBOARD_ADDON_STATE:?}/secrets/mcptoken"
+        source: "${SWITCHBOARD_ADDON_STATE_DIR:?}/secrets/mcptoken"
         target: /run/secrets/silverbullet-mcp-token
         read_only: true
+        bind:
+          create_host_path: false
     networks:
+      private: {}
       addons:
-        aliases: ["addon-${SWITCHBOARD_ADDON_INSTANCE}"]
+        aliases: ["${SWITCHBOARD_ADDON_INSTANCE_NAME:?}"]
     depends_on:
       silverbulletbootstrap:
         condition: service_completed_successfully
@@ -107,6 +129,9 @@ services:
     security_opt: [no-new-privileges:true]
 
 networks:
+  private:
+    labels:
+      com.switchboard.addon.state: "${SWITCHBOARD_ADDON_STATE_DIR:?}"
   addons:
     external: true
-    name: "${SWITCHBOARD_ADDONS_NETWORK:?}"
+    name: "${SWITCHBOARD_NETWORK:?}"

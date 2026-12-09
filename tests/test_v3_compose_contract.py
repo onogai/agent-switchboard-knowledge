@@ -26,7 +26,8 @@ class V3ComposeContractTests(unittest.TestCase):
                 self.assertTrue(service["read_only"])
                 self.assertEqual(["ALL"], service["cap_drop"])
                 self.assertIn("no-new-privileges:true", service["security_opt"])
-                self.assertEqual({"addons"}, set(service["networks"]))
+                self.assertEqual({"private", "addons"} if name == "silverbulletadapter" else {"private"}, set(service["networks"]))
+                self.assertEqual("${SWITCHBOARD_ADDON_STATE_DIR:?}", service["labels"]["com.switchboard.addon.state"])
                 self.assertEqual(["/tmp"], service["tmpfs"])
 
     def test_3_slim_image_is_digest_pinned(self):
@@ -45,9 +46,8 @@ class V3ComposeContractTests(unittest.TestCase):
         app = self.services["silverbulletapp"]
         destinations = {mount["target"] for mount in app["volumes"]}
         self.assertEqual({"/data", "/knowledge", "/reports"}, destinations)
-        self.assertEqual({"server", "space", "reports", "credentials"}, set(self.manifest["state_dirs"].split(",")))
-        self.assertEqual({"password", "agentpass", "mcptoken"},
-                         set(self.manifest["secret_files"].split(",")))
+        self.assertEqual({"id", "name", "icon", "mcp_auth", "mcp_port", "mcp_path"}, set(self.manifest))
+        self.assertEqual("bearer", self.manifest["mcp_auth"])
 
     def test_managed_secrets_are_direct_readonly_mounts(self):
         bootstrap = self.services["silverbulletbootstrap"]
@@ -58,10 +58,10 @@ class V3ComposeContractTests(unittest.TestCase):
                 self.assertNotEqual(source, "secrets")
                 if source.startswith("secrets/"):
                     self.assertTrue(mount["read_only"])
-                    self.assertIn(source.split("/")[1], self.manifest["secret_files"].split(","))
+                    self.assertIn(source.split("/")[1], ("password", "mcptoken"))
         boot_mounts = {m["target"]: m for m in bootstrap["volumes"]}
         adapter_mounts = {m["target"]: m for m in adapter["volumes"]}
-        self.assertEqual(set(boot_mounts), {"/run/addon-secrets/password", "/run/addon-secrets/agentpass", "/credentials"})
+        self.assertEqual(set(boot_mounts), {"/run/addon-secrets/password", "/credentials"})
         self.assertFalse(boot_mounts["/credentials"].get("read_only", False))
         self.assertTrue(adapter_mounts["/credentials"]["read_only"])
         self.assertNotIn("/credentials", {m["target"] for m in self.services["silverbulletapp"]["volumes"]})
@@ -76,7 +76,7 @@ class V3ComposeContractTests(unittest.TestCase):
             ["python", "-m", "silverbullet_mcp.bootstrap"],
             self.services["silverbulletbootstrap"]["command"],
         )
-        self.assertEqual("silverbulletadapter", self.manifest["service"])
+        self.assertEqual(["${SWITCHBOARD_ADDON_INSTANCE_NAME:?}"], self.services["silverbulletadapter"]["networks"]["addons"]["aliases"])
 
 
 if __name__ == "__main__":

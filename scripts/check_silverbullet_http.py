@@ -74,7 +74,7 @@ async def accept(url: str, *, read_page: str | None = None,
         step("catalog")
         names = {tool.name for tool in await client.list_tools()}
         if names != EXPECTED:
-            raise ValueError("Live MCP catalog differs from the required sixteen tools")
+            raise ValueError("Live MCP catalog differs from the required 17 tools")
         summary["catalog_checked"] = True
 
         if read_page:
