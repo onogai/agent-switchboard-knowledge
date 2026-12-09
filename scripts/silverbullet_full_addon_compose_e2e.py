@@ -284,9 +284,9 @@ print("E2E_RESULT:" + json.dumps(result, sort_keys=True))
             if not (data.get("catalog_checked") and data.get("read_checked") and
                     data.get("write_checked") and data.get("etag_checked") and
                     data.get("disposable_pages_created") == 2):
-                raise AcceptanceError("Incomplete eleven-tool HTTP acceptance")
+                raise AcceptanceError("Incomplete 17-tool HTTP acceptance")
             return data
-    raise AcceptanceError("Eleven-tool MCP acceptance returned no result")
+    raise AcceptanceError("17-tool MCP acceptance returned no result")
 
 
 
@@ -407,10 +407,22 @@ asyncio.run(main())
                 deploy(state,name,network,fail=True)
                 assert not path.exists()
                 saved.rename(path)
+            wrong_token = "sbt_" + secrets.token_hex(32) + "\n"
+            token.write_text(wrong_token)
+            deploy(state,name,network,fail=True)
+            failed = owned(name,state)
+            init, = [r for r in failed if r["Config"]["Labels"]["com.docker.compose.service"] == "silverbulletbootstrap"]
+            assert init["State"]["ExitCode"] != 0
+            assert "token-verification" in _bootstrap_failure(init["Id"])
+            assert not any(r["State"]["Running"] for r in failed
+                           if r["Config"]["Labels"]["com.docker.compose.service"] == name)
+            assert token.read_text() == wrong_token
+            token.write_bytes(identity[token])
             deploy(state,name,network)
             _probe(inspect_project(name,state,network))
             assert all(p.read_bytes()==v for p,v in identity.items())
-            print("PASS missing retained identity rejected; corrected retry",flush=True)
+            assert all((state/p).read_bytes()==v for p,v in pages.items())
+            print("PASS missing or mismatched retained identity rejected; corrected retry",flush=True)
             deploy(standalone,local,local_network,standalone=True)
             second=inspect_project(local,standalone,local_network,standalone=True)
             _probe(second)
